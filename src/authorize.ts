@@ -1,14 +1,18 @@
 import { AuthorizationError, CimdFetchError, type ConsentDescription, type OAuthHelpers } from "@cloudflare/workers-oauth-provider";
-import { Matter, MatterError } from "./matter";
+import { isAllowed } from "./allowlist";
+import { type Account, Matter, MatterError } from "./matter";
 
 export interface Env {
   OAUTH_KV: KVNamespace;
   OAUTH_PROVIDER: OAuthHelpers;
   MATTER_API_BASE: string;
+  /** Comma-separated emails of the Matter accounts that may connect. Unset: any account may. */
+  ALLOWED_EMAILS?: string;
 }
 
 export interface Props {
   matterToken: string;
+  email: string;
 }
 
 export const READ_SCOPE = "matter:read";
@@ -51,22 +55,24 @@ async function submit(req: Request, env: Env): Promise<Response> {
   const matterToken = String(form.get("token") ?? "").trim();
   const retry = (message: string) => showPage(new Request(req.url), env, message);
   if (!/^mat_[\x21-\x7e]+$/.test(matterToken)) return retry("Matter tokens start with mat_. Copy the whole token.");
-  let accountId: string;
+  let account: Account;
   try {
-    accountId = (await new Matter(matterToken, env.MATTER_API_BASE).account()).id;
+    account = await new Matter(matterToken, env.MATTER_API_BASE).account();
   } catch (err) {
     const rejected = err instanceof MatterError && (err.status === 401 || err.status === 403);
     return retry(rejected ? "Matter didn't accept that token. Check it, and that your Matter Pro subscription is active." : "Couldn't reach Matter. Try again in a minute.");
   }
 
+  if (!isAllowed(env, account.email)) return retry("This connector is private, and that Matter account isn't on its list.");
+
   const scope = form.get("write") ? [READ_SCOPE, WRITE_SCOPE] : [READ_SCOPE];
   const { request, headers } = await env.OAUTH_PROVIDER.approveConsent(req, handle, { scope });
   const { redirectTo } = await env.OAUTH_PROVIDER.completeAuthorization({
     request,
-    userId: encodeURIComponent(accountId),
+    userId: encodeURIComponent(account.id),
     metadata: {},
     scope: request.scope,
-    props: { matterToken } satisfies Props,
+    props: { matterToken, email: account.email } satisfies Props,
   });
   headers.set("Location", redirectTo);
   return new Response(null, { status: 302, headers });

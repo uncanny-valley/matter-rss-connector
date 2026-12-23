@@ -7,6 +7,7 @@ import { after, before, test } from "node:test";
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 import { unstable_startWorker } from "wrangler";
+import { isAllowed } from "../src/allowlist";
 
 const CALLBACK = "https://claude.ai/api/mcp/auth_callback";
 const item = {
@@ -22,6 +23,11 @@ let mock: Server;
 let worker: Awaited<ReturnType<typeof unstable_startWorker>>;
 let origin: string;
 
+const bindings = (allowed: string) => ({
+  MATTER_API_BASE: { type: "plain_text" as const, value: `http://127.0.0.1:${(mock.address() as AddressInfo).port}` },
+  ALLOWED_EMAILS: { type: "plain_text" as const, value: allowed },
+});
+
 before(async () => {
   mock = createServer(async (req, res) => {
     let raw = "";
@@ -30,6 +36,9 @@ before(async () => {
       res.writeHead(status, { "Content-Type": "application/json", ...headers });
       res.end(body === undefined ? undefined : JSON.stringify(body));
     };
+    if (req.headers.authorization === "Bearer mat_other") {
+      return send(200, { object: "account", id: "act_2", name: "B", email: "b@example.com", rate_limit: {} });
+    }
     if (req.headers.authorization !== "Bearer mat_good") return send(401, { error: { code: "unauthorized", message: "no" } });
     const { pathname } = new URL(req.url!, "http://mock");
     if (pathname === "/me") return send(200, { object: "account", id: "act_1", name: "A", email: "a@example.com", rate_limit: {} });
@@ -43,7 +52,7 @@ before(async () => {
   await new Promise<void>((resolve) => mock.listen(0, "127.0.0.1", resolve));
   worker = await unstable_startWorker({
     config: "wrangler.jsonc",
-    bindings: { MATTER_API_BASE: { type: "plain_text", value: `http://127.0.0.1:${(mock.address() as AddressInfo).port}` } },
+    bindings: bindings("A@example.com"),
     dev: { server: { hostname: "127.0.0.1", port: 0 }, inspector: false, logLevel: "error", persist: false },
   });
   origin = (await worker.url).origin;
@@ -181,4 +190,32 @@ test("tools send the right requests to Matter", async () => {
   assert.ok(limited.isError);
   assert.match(limited.text, /Retry after: 7/);
   await client.close();
+});
+
+test("ALLOWED_EMAILS: unset allows anyone, empty allows no one", () => {
+  assert.equal(isAllowed({}, "a@example.com"), true);
+  assert.equal(isAllowed({ ALLOWED_EMAILS: " " }, "a@example.com"), false);
+  assert.equal(isAllowed({ ALLOWED_EMAILS: "a@example.com, B@example.com" }, "b@example.com"), true);
+  assert.equal(isAllowed({ ALLOWED_EMAILS: "a@example.com" }, undefined), false);
+  assert.equal(isAllowed({ ALLOWED_EMAILS: "aa@example.com" }, "a@example.com"), false);
+});
+
+test("accounts not on the list can't sign in", async () => {
+  const s = await openSignIn();
+  const res = await submit(s.url, s.cookie, { handle: s.handle, token: "mat_other", decision: "approve" });
+  assert.equal(res.status, 400);
+  assert.match(await res.text(), /connector is private/);
+});
+
+// Last: it changes the running Worker's settings.
+test("removing an account from the list cuts off its existing connection", async () => {
+  const client = await connect(true);
+  await client.listTools();
+  await worker.patchConfig({ bindings: bindings("b@example.com") });
+  await assert.rejects(async () => {
+    for (let i = 0; i < 50; i++) {
+      await client.listTools();
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+  }, /connector is private/);
 });

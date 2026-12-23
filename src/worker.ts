@@ -1,10 +1,15 @@
 import { OAuthProvider } from "@cloudflare/workers-oauth-provider";
 import { WebStandardStreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/webStandardStreamableHttp.js";
+import { isAllowed } from "./allowlist";
 import { authorize, type Env, type Props, READ_SCOPE, WRITE_SCOPE } from "./authorize";
 import { Matter } from "./matter";
 import { createServer } from "./tools";
 
 async function handleMcp(req: Request, env: Env, props: Props, scope: string[]): Promise<Response> {
+  // Checked on every request too, so changing the list also cuts off people who connected earlier.
+  if (!isAllowed(env, props.email)) {
+    return new Response("This connector is private. If your Matter account is on its list, disconnect and reconnect.", { status: 403 });
+  }
   // Stateless: there are no sessions to stream to or end.
   if (req.method !== "POST") return new Response(null, { status: 405, headers: { Allow: "POST" } });
   const server = createServer(new Matter(props.matterToken, env.MATTER_API_BASE), scope.includes(WRITE_SCOPE));

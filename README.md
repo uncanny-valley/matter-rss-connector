@@ -14,8 +14,14 @@ Requires Matter Pro (for the API token) and a Cloudflare account.
    npm run deploy
    ```
 
-2. In Claude, open Settings → Connectors → Add custom connector and enter `https://<your-worker>.workers.dev/mcp`.
-3. Click Connect, then paste an API token from [Matter settings](https://web.getmatter.com/settings). Untick the checkbox for read-only access.
+2. Make it private, so only your Matter account can connect. Enter the email of your Matter account when prompted (separate several with commas).
+
+   ```sh
+   npx wrangler secret put ALLOWED_EMAILS
+   ```
+
+3. In Claude, open Settings → Connectors → Add custom connector and enter `https://<your-worker>.workers.dev/mcp`.
+4. Click Connect, then paste an API token from [Matter settings](https://web.getmatter.com/settings). Untick the checkbox for read-only access.
 
 For Claude Code: `claude mcp add --transport http matter https://<your-worker>.workers.dev/mcp`, then `/mcp` to sign in.
 
@@ -34,7 +40,7 @@ Matter's API can't list, add or remove RSS subscriptions; posts from them appear
 ## Security
 
 - Each person signs in with their own Matter token. It is stored in KV encrypted with a key that only the client's OAuth token can unlock.
-- Anyone who knows the URL can connect their own Matter account, but not reach yours.
+- With `ALLOWED_EMAILS` set, only those Matter accounts can connect, and removing one cuts it off. Without it, anyone who knows the URL can connect their own Matter account and use up your Cloudflare limits, but not reach your library.
 - To cut off access, revoke the token in Matter.
 
 ## Develop
