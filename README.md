@@ -40,3 +40,7 @@ Matter's API can't list, add or remove RSS subscriptions; posts from them appear
 ## Develop
 
 `npm run check` type-checks. `npm test` runs the Worker locally against a mock Matter API.
+
+## License
+
+[MIT](LICENSE)
